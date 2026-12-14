@@ -114,6 +114,22 @@ namespace Microsoft.Azure.Amqp
             }
         }
 
+        internal static uint GetHeartbeatInterval(uint minIdleTimeout, uint idleTimeout)
+        {
+            if (idleTimeout < minIdleTimeout)
+            {
+                return minIdleTimeout;
+            }
+
+            if (idleTimeout == uint.MaxValue)
+            {
+                return uint.MaxValue;
+            }
+
+            uint timeout = (idleTimeout / 8) * 7;
+            return timeout > 0 ? timeout : uint.MaxValue;
+        }
+
         public AmqpSession CreateSession(AmqpSessionSettings sessionSettings)
         {
             AmqpSession session = this.SessionFactory.CreateSession(this, sessionSettings);
@@ -585,7 +601,7 @@ namespace Microsoft.Azure.Amqp
                     this.connection = connection;
                     this.lastReceiveTime = this.lastSendTime = DateTime.UtcNow;
                     this.localInterval = local;
-                    this.remoteInterval = remote < uint.MaxValue ? remote * 7 / 8 : uint.MaxValue;
+                    this.remoteInterval = AmqpConnection.GetHeartbeatInterval(connection.Settings.MinIdleTimeout, remote);
                     this.heartBeatTimer = new Timer(s => OnHeartBeatTimer(s), this, Timeout.Infinite, Timeout.Infinite);
 
                     this.SetTimer(this.lastSendTime);

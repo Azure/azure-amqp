@@ -4,6 +4,7 @@
 namespace Test.Microsoft.Azure.Amqp
 {
     using System;
+    using System.Reflection;
     using System.Threading.Tasks;
     using global::Microsoft.Azure.Amqp;
     using TestAmqpBroker;
@@ -16,6 +17,19 @@ namespace Test.Microsoft.Azure.Amqp
     [Trait("Category", TestCategory.Current)]
     public class AmqpConnectionTests
     {
+        [Theory]
+        [InlineData(uint.MaxValue - 1, 3758096377u)]
+        [InlineData(uint.MaxValue, uint.MaxValue)]
+        [InlineData(1u, 60000u)]
+        [InlineData(60000u, 52500u)]
+        public void AmqpHeartbeatIntervalTest(uint idleTimeout, uint expected)
+        {
+            MethodInfo method = typeof(AmqpConnection).GetMethod(
+                "GetHeartbeatInterval", BindingFlags.Static | BindingFlags.NonPublic);
+
+            Assert.Equal(expected, (uint)method.Invoke(null, new object[] { 60000u, idleTimeout }));
+        }
+
 #if NET48_OR_GREATER || NET5_0_OR_GREATER
         [Fact]
         public async Task AmqpsConnectionWithTls13Test()

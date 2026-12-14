@@ -6,6 +6,16 @@ set build-root=%current-path%..
 rem // resolve to fully qualified path
 for %%i in ("%build-root%") do set build-root=%%~fi
 
+pushd "%build-root%"
+if errorlevel 1 exit /b 1
+dotnet --version
+if errorlevel 1 (
+    popd
+    echo Install the .NET SDK required by global.json.
+    exit /b 1
+)
+popd
+
 rem ensure nuget.exe exists
 if not exist %current-path%\NuGet.exe (
   @Echo Downloading NuGet.exe from https://www.nuget.org
@@ -64,6 +74,7 @@ set java-sdk-prop=
 if defined JAVA_HOME set "java-sdk-prop=/p:JavaSdkDirectory=%JAVA_HOME%"
 
 call "%current-path%\nuget.exe" restore "%build-root%\microsoft_azure_amqp.sln"
+if errorlevel 1 exit /b %errorlevel%
 if %build-clean%==1 (
     call :clean-a-solution "%build-root%\microsoft_azure_amqp.sln" "%build-config%" "%build-platform%"
     if not !errorlevel!==0 exit /b !errorlevel!

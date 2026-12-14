@@ -410,8 +410,7 @@ namespace Microsoft.Azure.Amqp
         /// </summary>
         public sealed class FrameBufferReader
         {
-            static readonly Action<TransportAsyncCallbackArgs> onSizeComplete = OnReadSizeComplete;
-            static readonly Action<TransportAsyncCallbackArgs> onFrameComplete = OnReadFrameComplete;
+            static readonly Action<TransportAsyncCallbackArgs> onReadComplete = OnReadComplete;
             readonly TransportBase transport;
             readonly int maxFrameSize;
             readonly byte[] sizeBuffer;
@@ -430,7 +429,7 @@ namespace Microsoft.Azure.Amqp
                 TransportAsyncCallbackArgs args = new TransportAsyncCallbackArgs();
                 args.UserToken = this;
                 args.SetBuffer(this.sizeBuffer, 0, this.sizeBuffer.Length);
-                args.CompletedCallback = onSizeComplete;
+                args.CompletedCallback = onReadComplete;
                 this.ReadCore(args);
             }
 
@@ -453,19 +452,21 @@ namespace Microsoft.Azure.Amqp
                 }
             }
 
-            static void OnReadSizeComplete(TransportAsyncCallbackArgs args)
+            static void OnReadComplete(TransportAsyncCallbackArgs args)
             {
                 FrameBufferReader thisPtr = (FrameBufferReader)args.UserToken;
-                if (!thisPtr.HandleReadComplete(args))
+                bool isCompleted;
+                try
                 {
-                    thisPtr.ReadCore(args);
+                    isCompleted = thisPtr.HandleReadComplete(args);
                 }
-            }
+                catch (Exception exception) when (!Fx.IsFatal(exception))
+                {
+                    args.Exception = exception;
+                    isCompleted = thisPtr.HandleReadComplete(args);
+                }
 
-            static void OnReadFrameComplete(TransportAsyncCallbackArgs args)
-            {
-                FrameBufferReader thisPtr = (FrameBufferReader) args.UserToken;
-                if (!thisPtr.HandleReadComplete(args))
+                if (!isCompleted)
                 {
                     thisPtr.ReadCore(args);
                 }
@@ -491,7 +492,7 @@ namespace Microsoft.Azure.Amqp
 
                 if (completed)
                 {
-                    if (exception != null || object.ReferenceEquals(args.CompletedCallback, onFrameComplete))
+                    if (exception != null || !object.ReferenceEquals(args.Buffer, this.sizeBuffer))
                     {
                         ByteBuffer buffer = null;
                         if (exception == null)
@@ -508,7 +509,7 @@ namespace Microsoft.Azure.Amqp
                     {
                         // read size completed ok
                         uint size = AmqpBitConverter.ReadUInt(this.sizeBuffer, 0, this.sizeBuffer.Length);
-                        if (size > this.maxFrameSize)
+                        if (size < AmqpConstants.ProtocolHeaderSize || size > this.maxFrameSize)
                         {
                             completed = true;
                             exception = new AmqpException(AmqpErrorCode.FramingError, CommonResources.GetString(CommonResources.InvalidFrameSize, size, this.maxFrameSize));
@@ -519,7 +520,6 @@ namespace Microsoft.Azure.Amqp
                             byte[] frameBuffer = new byte[size];
                             Buffer.BlockCopy(this.sizeBuffer, 0, frameBuffer, 0, this.sizeBuffer.Length);
                             args.SetBuffer(frameBuffer, this.sizeBuffer.Length, (int)size - this.sizeBuffer.Length);
-                            args.CompletedCallback = onFrameComplete;
                             completed = false;
                         }
                     }

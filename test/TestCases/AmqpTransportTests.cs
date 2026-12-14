@@ -22,6 +22,52 @@
         const int TestMaxNumber = 9999;
 
         [Fact]
+        public void FrameBufferReaderContainsCallbackExceptionTest()
+        {
+            var failure = new InvalidOperationException("Receive failed.");
+            var handler = new FrameReaderHandler { ReceiveException = failure };
+            var transport = new FrameReaderTransport();
+            var reader = new AsyncIO.FrameBufferReader(handler, transport, 512);
+
+            reader.ReadFrame();
+            transport.CompleteRead(new byte[] { 0, 0, 0, 8 });
+            transport.CompleteRead(new byte[] { 2, 0, 0, 0 });
+
+            Assert.Same(failure, handler.Fault);
+            Assert.Null(handler.Frame);
+            Assert.Equal(2, transport.ReadCount);
+        }
+
+        [Theory]
+        [InlineData(7)]
+        [InlineData(513)]
+        [InlineData(8)]
+        public void FrameBufferReaderValidatesFrameSizeTest(int size)
+        {
+            var handler = new FrameReaderHandler();
+            var transport = new FrameReaderTransport();
+            var reader = new AsyncIO.FrameBufferReader(handler, transport, 512);
+            byte[] prefix = { 0, 0, (byte)(size >> 8), (byte)size };
+
+            reader.ReadFrame();
+            transport.CompleteRead(prefix);
+
+            if (size == 8)
+            {
+                transport.CompleteRead(new byte[] { 2, 0, 0, 0 });
+                Assert.Null(handler.Fault);
+                Assert.Equal(new byte[] { 0, 0, 0, 8, 2, 0, 0, 0 }, handler.Frame);
+                Assert.Equal(2, transport.ReadCount);
+            }
+            else
+            {
+                Assert.Equal(AmqpErrorCode.FramingError, Assert.IsType<AmqpException>(handler.Fault).Error.Condition);
+                Assert.Null(handler.Frame);
+                Assert.Equal(1, transport.ReadCount);
+            }
+        }
+
+        [Fact]
         public void TcpTransportTest()
         {
             const string localHost = "localhost";
@@ -372,6 +418,71 @@
         {
             new TransportTestHelper().RunClientTest((TransportTestContext)state);
             Debug.WriteLine("InitiatorThread done.");
+        }
+
+        sealed class FrameReaderTransport : TransportBase
+        {
+            TransportAsyncCallbackArgs pendingRead;
+
+            public FrameReaderTransport() : base("frame-reader-test") { }
+
+            public int ReadCount { get; private set; }
+
+            public override string LocalEndPoint { get { return "local"; } }
+
+            public override string RemoteEndPoint { get { return "remote"; } }
+
+            public override bool ReadAsync(TransportAsyncCallbackArgs args)
+            {
+                this.ReadCount++;
+                this.pendingRead = args;
+                return true;
+            }
+
+            public void CompleteRead(byte[] bytes)
+            {
+                TransportAsyncCallbackArgs args = this.pendingRead;
+                Assert.NotNull(args);
+                this.pendingRead = null;
+                Assert.Equal(args.Count, bytes.Length);
+                Buffer.BlockCopy(bytes, 0, args.Buffer, args.Offset, bytes.Length);
+                args.BytesTransfered = bytes.Length;
+                args.CompletedSynchronously = false;
+                args.CompletedCallback(args);
+            }
+
+            public override bool WriteAsync(TransportAsyncCallbackArgs args) { throw new NotSupportedException(); }
+
+            public override void SetMonitor(ITransportMonitor usageMeter) { }
+
+            protected override bool CloseInternal() { return true; }
+
+            protected override void AbortInternal() { }
+        }
+
+        sealed class FrameReaderHandler : IIoHandler
+        {
+            public Exception ReceiveException;
+            public Exception Fault;
+            public byte[] Frame;
+
+            public void OnReceiveBuffer(ByteBuffer buffer)
+            {
+                using (buffer)
+                {
+                    if (this.ReceiveException != null)
+                    {
+                        throw this.ReceiveException;
+                    }
+
+                    this.Frame = new byte[buffer.Length];
+                    Buffer.BlockCopy(buffer.Buffer, buffer.Offset, this.Frame, 0, buffer.Length);
+                }
+            }
+
+            public void OnIoFault(Exception exception) { this.Fault = exception; }
+
+            public void OnIoEvent(IoEvent ioEvent, long queueSize) { }
         }
 
         class TransportTestContext
